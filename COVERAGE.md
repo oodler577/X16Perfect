@@ -96,7 +96,7 @@ the emulator, a partition-offset extraction confirmed the original file
 was byte-identical.
 
 
-The current PRG's blank-document GUI replay captured 40 of 40 individual
+The feature build's blank-document GUI replay captured 40 of 40 individual
 strokes on each profile. The timings start at X11 injection, so they include
 host scheduling and emulator overhead.
 
@@ -107,5 +107,24 @@ host scheduling and emulator overhead.
 | 8 MHz / 2 MiB | 79.6 ms | 162.3 ms | 21 |
 
 This run missed the 50 ms gate. Held-key character counts lack an independent
-repeat-event count. Local reflow, page-move targets and large-document
-interactive search still need measurement, followed by hardware validation.
+repeat-event count. Local reflow and page-move timing still need controlled
+measurement, followed by hardware validation.
+
+The F5 HostFS replay listed 35 matching files across two screens and retrieved
+entry 27 from the second screen. Shift+F10 and Shift+F7 also worked in the
+preview replay.
+
+The SD interactive replay used the formatted storage fixture and searched for
+its marker near the end. These are host wall times from the loaded DC VM.
+They include input, emulator scheduling and rendering overhead and should
+be read independently of the earlier KERNAL tick table.
+
+| R49 profile | Body | Retrieve | F2 search |
+|---|---:|---:|---:|
+| 2 MHz / 512 KiB | 128 KiB | 79.07 s | 153.21 s, found |
+| 8 MHz / 512 KiB | 128 KiB | 26.10 s | 60.72 s, found |
+| 8 MHz / 2 MiB | 512 KiB | Opened | Still searching when the 180 s replay ended |
+
+The updated storage diagnostic again produced byte-identical documents with
+only the two expected insertions for 64 and 128 KiB at 2 MHz and 128 KiB at
+8 MHz / 512 KiB.

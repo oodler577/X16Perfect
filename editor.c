@@ -613,39 +613,52 @@ static bool match_text(Pos start, Pos limit, Pos *end)
     return !*needle;
 }
 
+static bool search_cancelled(void)
+{
+    unsigned char key = cbm_k_getin();
+    return key == CH_F1 || key == CH_STOP;
+}
+
 static bool find_text(Pos *start, Pos *end, Pos lower, Pos upper, bool backward)
 {
     Pos from = *start;
-    unsigned length, cached = 0, index = 0;
-    unsigned char c, poll = 0;
-    while (from >= lower && from < upper) {
-        if (backward) c = doc_at(from);
-        else {
-            if (index >= cached) {
-                cached = doc_copy(from, line_bytes, sizeof(line_bytes));
-                index = 0;
+    unsigned cached, index, length;
+    unsigned char c, poll = 0, wanted = query[0];
+    if (backward) {
+        while (from >= lower && from < upper) {
+            if (match_text(from, upper, end)) {
+                *start = from;
+                return true;
             }
-            c = line_bytes[index];
-        }
-        if (search_char(c, query[0]) && match_text(from, upper, end)) {
-            *start = from;
-            return true;
-        }
-        if (!(++poll & 31)) {
-            c = cbm_k_getin();
-            if (c == CH_F1 || c == CH_STOP) break;
-        }
-        if (backward) {
-            if (from == lower) break;
+            if (from == lower || (!(++poll & 31) && search_cancelled())) break;
             from = doc_previous(from);
-        } else {
-            c = line_bytes[index];
-            length = c < 0xc0 ? 1 : doc_token(from);
-            if (!length) length = 1;
-            from += length;
-            if (length >= cached - index) index = cached;
-            else index += length;
         }
+        return false;
+    }
+    while (from < upper) {
+        cached = upper - from < sizeof(line_bytes) ? (unsigned)(upper - from) : sizeof(line_bytes);
+        cached = doc_copy(from, line_bytes, cached);
+        if (!cached) break;
+        index = 0;
+        while (index < cached) {
+            c = line_bytes[index];
+            if (c >= 0xc0) {
+                length = doc_token(from + index);
+                if (length >= cached - index) {
+                    from += length;
+                    break;
+                }
+                index += length ? length : 1;
+            } else {
+                if (search_char(c, wanted) && match_text(from + index, upper, end)) {
+                    *start = from + index;
+                    return true;
+                }
+                ++index;
+            }
+        }
+        from += index;
+        if (search_cancelled()) break;
     }
     return false;
 }
