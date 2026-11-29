@@ -114,16 +114,17 @@ The F5 HostFS replay listed 35 matching files across two screens and retrieved
 entry 27 from the second screen. Shift+F10 and Shift+F7 also worked in the
 preview replay.
 
-The SD interactive replay used the formatted storage fixture and searched for
+After batching ordinary text within each buffer, the SD interactive replay
+used the formatted storage fixture and searched for
 its marker near the end. These are host wall times from the loaded DC VM.
 They include input, emulator scheduling and rendering overhead and should
 be read independently of the earlier KERNAL tick table.
 
 | R49 profile | Body | Retrieve | F2 search |
 |---|---:|---:|---:|
-| 2 MHz / 512 KiB | 128 KiB | 79.07 s | 153.21 s, found |
-| 8 MHz / 512 KiB | 128 KiB | 26.10 s | 60.72 s, found |
-| 8 MHz / 2 MiB | 512 KiB | Opened | Still searching when the 180 s replay ended |
+| 2 MHz / 512 KiB | 128 KiB | 54.64 s | 61.78 s, found |
+| 8 MHz / 512 KiB | 128 KiB | 18.81 s | 19.50 s, found |
+| 8 MHz / 2 MiB | 512 KiB | 78.04 s | 79.32 s, found |
 
 The updated storage diagnostic again produced byte-identical documents with
 only the two expected insertions for 64 and 128 KiB at 2 MHz and 128 KiB at
