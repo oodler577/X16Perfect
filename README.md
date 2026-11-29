@@ -27,15 +27,15 @@ RUN
 
 ## Editor
 
-- F3 opens Commands. Choose R to retrieve, L for layout commands, P for Print, S for Printer Setup, or N for New. F5 prompts for a filename pattern. Press Enter to list up to 24 accessible files, use the arrows to highlight a file, and press 1 to retrieve it. F1 cancels modal prompts.
+- F3 opens Commands. Choose R to retrieve, L for layout commands, P for Print, S for Printer Setup, or N for New. F5 prompts for a filename pattern. Press Enter to list up to 40 accessible files, use the arrows to highlight a file, and press 1 to retrieve it. Use < or > to change pages. F1 cancels modal prompts.
 - Shift+F10 retrieves by filename. In a blank document it opens the file at the start. In a nonempty document it inserts at the cursor and keeps the active filename. F5 asks for confirmation before inserting into a nonempty document.
-- F6 toggles bold and F8 toggles underline. X16Perfect represents these with text colors. Alt+F3 or F11 toggles the inline code view. Use Left/Right to move across code records and Backspace to remove a record to the left.
-- F2 performs literal forward search. Shift+F2 can replace a single match. Alt+F4 or F12 marks a block, with a 2 KiB clipboard available through Ctrl+C, Ctrl+X and Ctrl+V.
+- F6 toggles bold and F8 toggles underline. X16Perfect represents these with text colors. Alt+F3 or F11 toggles split-screen Reveal Codes. Use Left/Right to move across code records and Backspace to remove a record to the left.
+- F2 searches forward and Shift+F2 searches backward. Alt+F2 replaces matches with optional confirmation. Press F2 at the search prompt to reuse the previous term. Alt+F4 or F12 marks a block, with a 8 KiB clipboard available through Ctrl+C, Ctrl+X and Ctrl+V.
 - F10 offers the current filename. Accept it with Enter, or enter another name. If that file exists, press Y to replace it. Enter defaults to No and F1 or Esc cancels. Replacement writes a complete temporary copy before moving the original. F7 offers to save unsaved edits, then asks for exit confirmation.
 - Layout entries insert document margin records and hard page breaks. Margin fields use integer 1200ths of an inch. The editor’s screen wrap has its own dimensions.
-- Shift+F7 opens Print. Print and Printer Setup are navigable, intentionally inactive menus. They perform no output or device configuration.
+- Shift+F7 opens Print. Choose 6 View Document for a graphical page overview. Use the arrows to change pages and F1 to return. Printing and printer configuration are intentional no-ops.
 
-A banked gap buffer holds the document. A separate banked staging region protects the current buffer while another file is read and checked. The reader supports basic ASCII text and a subset of unencrypted WP 5.x documents. F10 writes a WP 5.x document after opening or inserting text. It preserves the imported prefix verbatim for editable files. Files with unsupported inline records can open read-only, and malformed records cause retrieval to fail. The preview approximates layout and may omit unsupported formatting and character glyphs.
+A banked gap buffer holds the document. A separate banked staging region protects the current buffer while another file is read and checked. The reader supports basic ASCII text and a subset of unencrypted WP 5.x documents. F10 writes a WP 5.x document after opening or inserting text. It preserves the imported prefix verbatim for editable files. Files with unsupported inline records can open read-only, and malformed records cause retrieval to fail. View Document shows a fixed-paper bitmap with the supported margins, text density, bold and underline markers, and explicit page breaks. F3 then T opens Text Out for basic DOS Text or WordPerfect 4.2 export. The supported 4.2 subset covers text, tabs, hard breaks, bold, and underline. A document with unmapped 4.2 formatting is rejected on import or export.
 
 ## Document size
 

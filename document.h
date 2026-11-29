@@ -21,7 +21,16 @@ typedef enum {
     DOC_SAVE_FAILED
 } DocSaveResult;
 
+typedef enum {
+    DOC_FORMAT_NATIVE,
+    DOC_FORMAT_TEXT,
+    DOC_FORMAT_WP42
+} DocFormat;
+
+DocSaveResult doc_save_as(const char *name, bool replace_existing, DocFormat format);
 DocSaveResult doc_save(const char *name, bool replace_existing);
+bool doc_copy_block(Pos first, Pos last);
+bool doc_paste_block(Pos position, unsigned count);
 unsigned doc_token(Pos position);
 Pos doc_previous(Pos position);
 

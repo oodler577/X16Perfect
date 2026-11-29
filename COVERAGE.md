@@ -4,19 +4,19 @@ X16Perfect is an original X16 implementation of an editable WP 5.x subset. It do
 
 | Workflow | Native coverage | Remaining work |
 |---|---|---|
-| F5 List Files | Device 8 pattern prompt, sorted results, option 1 retrieves, No stays in the list | Look, the other file-list actions, paging, directory navigation, and matching DOS selection and display behavior |
+| F5 List Files | Device 8 pattern prompt, sorted results across up to 40 entries, option 1 retrieves, No stays in the list | Look, the other file-list actions, unbounded results, directory navigation, and matching DOS selection and display behavior |
 | F6 Bold and F8 Underline | Inline WP on/off records with distinct screen colors | Block-specific formatting, nested styles, typographic rendering and DOS edge cases |
-| Alt+F3 / F11 Reveal Codes | Inline code view with cursor movement and record deletion | Synchronized split view, full code names, original viewport and selection behavior |
-| F10 Save / Shift+F10 Retrieve | WP 5.x subset and basic ASCII, opens into a blank document, inserts at the cursor in a nonempty document, confirmed replacement with No as the default | Complete format and conversion support, full prompt field editing, ASCII export, and reference filename/path handling |
+| Alt+F3 / F11 Reveal Codes | Split editor and codes panes with a shared logical cursor and token deletion | Adjustable pane height, full code names, DOS viewport and deletion-confirmation rules |
+| F10 Save / Shift+F10 Retrieve | WP 5.x subset and basic ASCII, opens into a blank document, inserts at the cursor in a nonempty document, confirmed replacement with No as the default | Complete format and conversion support, full prompt field editing, and reference filename/path handling |
 | F7 Exit | Save decision, exit confirmation and cancel | Remaining original edge cases and exact default behavior |
-| F2 Search / Shift+F2 Replace | Literal forward search and single replacement | Backward, repeat, replace all, match options, original flow |
-| Alt+F4 Block | Mark selection and a bounded clipboard | Original move/copy menus, rectangular blocks and cross-document operations |
-| Page and paragraph formatting | Document margin codes, hard breaks, soft left tabs, word wrap | Full layout engine, editing form size/orientation and font metadata, indents, tab stops and page numbering |
+| F2 Search / Shift+F2 Replace | F2 forward, Shift+F2 backward, Alt+F2 replacement with optional confirmation, repeat prompt, and literal replace all | Extended and code searches, and remaining DOS prompt and case rules |
+| Alt+F4 Block | Mark selection and an 8 KiB banked clipboard | Original move/copy menus, rectangular blocks and cross-document operations |
+| Page and paragraph formatting | Document margins, hard breaks, soft left tabs, word wrap, and a bitmap page overview | Full layout engine, editing form size/orientation and font metadata, indents, tab stops and page numbering |
 | Shift+F7 Print and printer setup | Navigable output and setup choices, intentionally inactive | Complete DOS submenu, prompt and cancel parity. Printing stays outside scope. |
 | Advanced editing | Some tokens visible generically or protected by read-only access | Tables, styles, columns, headers, footnotes, graphics, macros, merge, undo and proofreading |
 | WordPerfect 5.1 Plus additions | Original reference used | In-scope conversion formats, additional file-list options, mail and fax paths |
 
-Unsupported editable document cases include extended character rendering, printer-dependent formatting, complex packet references and protected/encrypted documents. See [REFERENCE.md](REFERENCE.md) for the first-level DOS inventory and file-format release gate. Nested menus, key variants, and command evidence remain incomplete.
+Remaining gaps include rendering WordPerfect character sets and printer-dependent formatting, cross-document packet remapping, and opening protected or encrypted documents. See [REFERENCE.md](REFERENCE.md) for the first-level DOS inventory and file-format release gate. Nested menus, key variants, and command evidence remain incomplete.
 
 ## Verification
 
@@ -56,3 +56,46 @@ WordPerfect 5.1 Plus opened the native editor's formatted fixture in DOSBox 0.74
 The current replay also round-tripped a combined formatted and ASCII document. DOSBox displayed the X16-created file and added a character. X16Perfect opened the DOS save, inserted another character, and saved it. The entire 335-byte DOS prefix and all existing body bytes matched. DOSBox reopened the returned file. See the format inventory for cases outside these fixtures.
 
 The preview.2 release PRG rebuilt byte for byte from a clean build. SHA-256 is `fbec2ca06a77d2d451e463fafb7b206f45772f6cd201b4427f37aa6b050b0a69`.
+
+
+### DOS workflow update
+
+The public WP 5.0 and 5.1 files both accepted an insertion at the beginning
+of their document bodies. The X16 saves preserved the entire original prefix
+and every untouched body byte. A HostFS replay also checked Enter, F1 and Y
+at F10 replacement for both public files. DOSBox WordPerfect 5.1 Plus reopened both
+outputs and displayed the inserted character and original text. Inserting
+these context-dependent files into a nonempty document remains protected
+because their font and layout records rely on the source context.
+
+The expanded Retrieve diagnostic exercised 4.2 basic formatting import, 4.2
+and DOS Text export, retention of the dirty flag on export, and an 8 KiB
+clipboard transfer. It passed on R49 HostFS at 8 MHz / 512 KiB and on SD
+at all three profiles. The existing Save Replace diagnostic passed on HostFS at 8 MHz / 512 KiB
+and on SD at all three profiles. A 4.2 fixture exported by the
+editor reopened in DOS WordPerfect 5.1 Plus on the intended two pages.
+The public WP4.2 fixture, custom .CRS maps, WP5.0-specific export and
+Windows 5.2-authored fixture verification remain outstanding.
+
+R49 HostFS replays at 8 MHz / 512 KiB exercised synchronized split Reveal
+Codes with F1 and F11, case-aware forward search, repeat, backward search,
+and unprompted replacement of all matching ordinary text. The two-page
+bitmap test checked both rendered pages in VERA and confirmed that F1
+returned to the Print menu and then to the same editing position. This is
+a fixed-paper page overview. It needs letterforms, paper size and orientation,
+faithful word wrapping and pagination, and the full print-menu replay.
+
+
+The current PRG's blank-document GUI replay captured 40 of 40 individual
+strokes on each profile. The timings start at X11 injection, so they include
+host scheduling and emulator overhead.
+
+| Profile | p95 to VERA character | p95 to host framebuffer | Characters from a 1.5 s held key |
+|---|---:|---:|---:|
+| 2 MHz / 512 KiB | 53.0 ms | 131.3 ms | 22 |
+| 8 MHz / 512 KiB | 78.5 ms | 189.8 ms | 21 |
+| 8 MHz / 2 MiB | 79.6 ms | 162.3 ms | 21 |
+
+This run missed the 50 ms gate. Held-key character counts lack an independent
+repeat-event count. Local reflow, page-move targets and large-document
+interactive search still need measurement, followed by hardware validation.

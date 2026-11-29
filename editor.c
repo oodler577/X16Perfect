@@ -6,6 +6,8 @@
 
 #define ROWS 26
 #define WIDTH 80
+#define CODE_ROWS 8
+#define EDIT_ROWS (ROWS - CODE_ROWS - 1)
 #define NORMAL 0x61
 #define HEADER 0xb1
 #define CODES 0xb7
@@ -17,22 +19,28 @@ extern void screen_setup(void);
 extern unsigned bank_count(void);
 extern unsigned char modifiers(void);
 extern void __fastcall__ draw_row(unsigned char row, const unsigned char *cells);
-extern void __fastcall__ draw_color(unsigned char row, unsigned char column, unsigned char color);
+extern void __fastcall__ draw_changed_row(unsigned char row, const unsigned char *cells);
+extern unsigned char __fastcall__ draw_color(unsigned char row, unsigned char column, unsigned char color);
+extern void __fastcall__ draw_character(unsigned char row, unsigned char column, unsigned char c);
 
-static unsigned char rows[ROWS][WIDTH * 2];
 static unsigned char work[WIDTH * 2];
 static unsigned char previous_status[WIDTH * 2];
 static unsigned char line_bytes[192];
 static Pos line_start[ROWS + 1];
 static unsigned line_attr[ROWS + 1];
+static Pos code_start[CODE_ROWS + 1];
+static unsigned code_attr[CODE_ROWS + 1];
+static bool codes_valid, codes_cursor_visible;
+static unsigned char codes_cursor_row, codes_cursor_column, codes_cursor_color;
 static Pos cursor;
 static Pos mark;
 static bool blocked, reveal, running = true;
 static bool cursor_visible;
-static unsigned char cursor_row, cursor_column;
+static unsigned char cursor_row, cursor_column, cursor_color;
 static char filename[21];
 static char query[49];
-static unsigned char clip[2048];
+static Pos last_match_cursor;
+static bool last_match_valid;
 static unsigned clip_len;
 static signed char shift_pending;
 
@@ -82,6 +90,9 @@ static const char *code_label(unsigned char c, unsigned char value)
 {
     switch (c) {
         case 10: return "[HRt]";
+        case 0x90: return "[Del HRt]";
+        case 0xa9: return "[Hyphen]";
+        case 0xc0: return "[Character]";
         case 11: return "[SPg]";
         case 12: return "[HPg]";
         case 13: return "[SRt]";
@@ -94,7 +105,13 @@ static const char *code_label(unsigned char c, unsigned char value)
             if (value == 12) return "[bold]";
             if (value == 14) return "[under]";
             return "[Attr Off]";
-        case 0xd0: return "[Layout]";
+        case 0xd0:
+            if (value == 1) return "[L/R Margins]";
+            if (value == 2) return "[Line Spacing]";
+            if (value == 4) return "[Tab Set]";
+            if (value == 5) return "[T/B Margins]";
+            if (value == 6) return "[Justification]";
+            return "[Page Format]";
         case 0xd1: return "[Font]";
         case 0xd5: return "[Header/Footer]";
         case 0xd6: return "[Note]";
@@ -105,11 +122,18 @@ static const char *code_label(unsigned char c, unsigned char value)
 static void cursor_off(void)
 {
     if (cursor_visible)
-        draw_color(cursor_row + 1, cursor_column, rows[cursor_row][cursor_column * 2 + 1]);
+        draw_color(cursor_row + 1, cursor_column, cursor_color);
     cursor_visible = false;
+    if (codes_cursor_visible) {
+        draw_color(codes_cursor_row + 1, codes_cursor_column,
+                   codes_cursor_color);
+        codes_cursor_visible = false;
+    }
 }
 
-static void render_from(unsigned char first)
+static void render_pane(unsigned char first, unsigned char height,
+                        unsigned char offset, Pos *starts, unsigned *attrs,
+                        bool codes, signed char shift)
 {
     Pos p, first_selected, last_selected, size = doc_size();
     Pos cache_first = size;
@@ -118,20 +142,18 @@ static void render_from(unsigned char first)
     unsigned wrap_attr;
     unsigned char wrap_x;
     unsigned old_attr;
-    signed char shift = shift_pending;
     unsigned char y, x, c, param, color, xstart;
     const char *label;
     bool ends_line;
-    shift_pending = 0;
     first_selected = mark < cursor ? mark : cursor;
     last_selected = mark > cursor ? mark : cursor;
-    p = line_start[first];
-    attr = line_attr[first];
-    for (y = first; y < ROWS; ++y) {
-        old_next = line_start[y + 1];
-        old_attr = line_attr[y + 1];
-        line_start[y] = p;
-        line_attr[y] = attr;
+    p = starts[first];
+    attr = attrs[first];
+    for (y = first; y < height; ++y) {
+        old_next = starts[y + 1];
+        old_attr = attrs[y + 1];
+        starts[y] = p;
+        attrs[y] = attr;
         paint(work, NORMAL);
         x = wrap_x = 0;
         wrap = p;
@@ -152,16 +174,18 @@ static void render_from(unsigned char first)
                 length = 1;
             }
             xstart = x;
-            ends_line = c == 10 || c == 12;
+            ends_line = c == 10 || c == 12 || c == 0x90;
             color = attr & (1u << 12) ? 0x67 : NORMAL;
             if (attr & (1u << 14)) color = 0x6d;
             if (blocked && p >= first_selected && p < last_selected) color = 0x16;
             if (c >= 32 && c <= 126) {
                 put_cell(x++, c, color);
-            } else if (reveal) {
+            } else if (codes) {
                 label = code_label(c, param);
                 if (strlen(label) > WIDTH - x && x) break;
-                while (*label && x < WIDTH) put_cell(x++, *label++, CODES);
+                while (*label && x < WIDTH) put_cell(x++, *label++, color == 0x16 ? color : CODES);
+            } else if (c == 0xa9) {
+                put_cell(x++, 45, color);
             } else if (c == 0xc1) {
                 x = (x | 7) + 1;
             } else if (c == 13 || c == 11 || c == 0xa0) {
@@ -176,36 +200,46 @@ static void render_from(unsigned char first)
             }
             p += length;
             if (ends_line) break;
-            if (c == ' ' || (!reveal && c == 13)) {
+            if (c == ' ' || (!codes && c == 13)) {
                 wrap = p;
                 wrap_attr = attr;
                 wrap_x = x;
             }
         }
-        if (!reveal && x == WIDTH && p < size && wrap > line_start[y] &&
+        if (!codes && x == WIDTH && p < size && wrap > starts[y] &&
             doc_at(p) > ' ' && doc_at(p - 1) > ' ') {
             x = wrap_x;
             p = wrap;
             attr = wrap_attr;
             while (wrap_x < WIDTH) put_cell(wrap_x++, ' ', NORMAL);
         }
-        if (memcmp(rows[y], work, sizeof(work))) {
-            memcpy(rows[y], work, sizeof(work));
-            draw_row(y + 1, work);
-        }
+        draw_changed_row(y + offset + 1, work);
         if (shift && !blocked && old_attr == attr && p == old_next + shift) {
-            for (++y; y <= ROWS; ++y) line_start[y] += shift;
+            for (++y; y <= height; ++y) starts[y] += shift;
             return;
         }
     }
-    line_start[ROWS] = p;
-    line_attr[ROWS] = attr;
+    starts[height] = p;
+    attrs[height] = attr;
+}
+
+static unsigned char edit_rows(void)
+{
+    return reveal ? EDIT_ROWS : ROWS;
+}
+
+static void render_from(unsigned char first)
+{
+    render_pane(first, edit_rows(), 0, line_start, line_attr, false,
+                reveal ? 0 : shift_pending);
+    shift_pending = 0;
+    codes_valid = false;
 }
 
 static unsigned char locate_row(Pos p)
 {
     unsigned char row = 0;
-    while (row < ROWS - 1 && line_start[row + 1] <= p &&
+    while (row < edit_rows() - 1 && line_start[row + 1] <= p &&
            line_start[row + 1] > line_start[row]) ++row;
     if (p == doc_size() && row && line_start[row] == p &&
         doc_at(p - 1) != 10 && doc_at(p - 1) != 12)
@@ -213,10 +247,8 @@ static unsigned char locate_row(Pos p)
     return row;
 }
 
-static unsigned char column_at(unsigned char row, Pos target)
+static unsigned char pane_column(Pos p, Pos end, bool codes)
 {
-    Pos p = line_start[row];
-    Pos end = line_start[row + 1] < target ? line_start[row + 1] : target;
     unsigned char c, x = 0;
     unsigned n, index = 0, count = 0;
     while (p < end && x < WIDTH) {
@@ -228,9 +260,9 @@ static unsigned char column_at(unsigned char row, Pos target)
         n = c >= 0xc0 ? doc_token(p) : 1;
         if (!n) n = 1;
         if (c >= 32 && c <= 126) ++x;
-        else if (reveal) x += strlen(code_label(c, n > 1 ? doc_at(p + 1) : 0));
+        else if (codes) x += strlen(code_label(c, n > 1 ? doc_at(p + 1) : 0));
         else if (c == 0xc1) x = (x | 7) + 1;
-        else if (c == 0xc0 || c == 13 || c == 11 || c == 0xa0) ++x;
+        else if (c == 0xc0 || c == 0xa9 || c == 13 || c == 11 || c == 0xa0) ++x;
         p += n;
         if (n >= count - index) index = count;
         else index += n;
@@ -238,11 +270,39 @@ static unsigned char column_at(unsigned char row, Pos target)
     return x < WIDTH ? x : WIDTH - 1;
 }
 
+static unsigned char column_at(unsigned char row, Pos target)
+{
+    Pos end = line_start[row + 1];
+    return pane_column(line_start[row], end < target ? end : target, false);
+}
+
+static void show_codes_cursor(unsigned char row)
+{
+    unsigned char code_row = 0;
+    unsigned char column;
+    if (!codes_valid || cursor < code_start[0] ||
+        (cursor >= code_start[CODE_ROWS] && cursor < doc_size())) {
+        code_start[0] = line_start[row];
+        code_attr[0] = line_attr[row];
+        render_pane(0, CODE_ROWS, EDIT_ROWS + 1, code_start, code_attr, true, 0);
+        codes_valid = true;
+    }
+    while (code_row + 1 < CODE_ROWS && code_start[code_row + 1] <= cursor &&
+           code_start[code_row] < code_start[code_row + 1]) ++code_row;
+    if (cursor < code_start[code_row] || cursor > code_start[code_row + 1]) return;
+    column = pane_column(code_start[code_row], cursor, true);
+    code_row += EDIT_ROWS + 1;
+    codes_cursor_color = draw_color(code_row + 1, column, CURSOR);
+    codes_cursor_row = code_row;
+    codes_cursor_column = column;
+    codes_cursor_visible = true;
+}
+
 static void show_cursor_at(unsigned char row, unsigned char column)
 {
     cursor_row = row;
     cursor_column = column;
-    draw_color(cursor_row + 1, cursor_column, CURSOR);
+    cursor_color = draw_color(cursor_row + 1, cursor_column, CURSOR);
     cursor_visible = true;
 }
 
@@ -263,9 +323,9 @@ static void status(void)
 
 static void restore(void)
 {
-    memset(rows, 0, sizeof(rows));
     previous_status[0] = 0;
     render_from(0);
+    if (reveal) text_row(EDIT_ROWS + 1, " Reveal Codes", HEADER);
     text_row(0, banner, HEADER);
     message("");
     status();
@@ -274,11 +334,12 @@ static void restore(void)
 
 static void show_position(void)
 {
-    if (cursor < line_start[0] || cursor > line_start[ROWS] ||
-        (cursor == line_start[ROWS] && cursor < doc_size())) {
-        if (cursor > line_start[0] && cursor == line_start[ROWS]) {
-            line_start[0] = line_start[ROWS / 2];
-            line_attr[0] = line_attr[ROWS / 2];
+    unsigned char height = edit_rows();
+    if (cursor < line_start[0] || cursor > line_start[height] ||
+        (cursor == line_start[height] && cursor < doc_size())) {
+        if (cursor > line_start[0] && cursor == line_start[height]) {
+            line_start[0] = line_start[height / 2];
+            line_attr[0] = line_attr[height / 2];
         } else {
             line_start[0] = cursor;
             line_attr[0] = 0;
@@ -307,6 +368,7 @@ static void show_position(void)
     {
         unsigned char row = locate_row(cursor);
         show_cursor_at(row, column_at(row, cursor));
+        if (reveal) show_codes_cursor(row);
     }
 }
 
@@ -378,26 +440,26 @@ static bool valid_name(const char *name)
     return true;
 }
 
-static bool save(void)
+static bool save_as(DocFormat format)
 {
     char name[21], question[40];
     DocSaveResult result;
-    strcpy(name, filename);
+    strcpy(name, format == DOC_FORMAT_NATIVE ? filename : "");
     if (!prompt("Document to be saved:", name, 20)) return false;
     if (!valid_name(name)) {
         message("Use letters, numbers, dots, underscores or hyphens");
         return false;
     }
-    result = doc_save(name, false);
+    result = doc_save_as(name, false, format);
     if (result == DOC_SAVE_EXISTS) {
         strcpy(question, "Replace ");
         strcat(question, name);
         strcat(question, "? No (Yes)");
         if (!confirm(question)) return false;
-        result = doc_save(name, true);
+        result = doc_save_as(name, true, format);
     }
     if (result == DOC_SAVE_OK) {
-        strcpy(filename, name);
+        if (format == DOC_FORMAT_NATIVE) strcpy(filename, name);
         if (doc_error) message(doc_error);
         else message("Document saved");
         return true;
@@ -405,6 +467,21 @@ static bool save(void)
         message(doc_error);
         return false;
     }
+}
+
+static bool save(void)
+{
+    return save_as(DOC_FORMAT_NATIVE);
+}
+
+static void text_out(void)
+{
+    unsigned char key;
+    message(" Text Out: 1 DOS Text   4 WP4.2   F1 Cancel");
+    key = key_wait();
+    if (key == '1') save_as(DOC_FORMAT_TEXT);
+    else if (key == '4') save_as(DOC_FORMAT_WP42);
+    else message("");
 }
 
 static void request_exit(void)
@@ -436,6 +513,7 @@ static bool retrieve(const char *name)
         return false;
     }
     strcpy(filename, name);
+    clip_len = 0;
     cursor = mark = line_start[0] = line_attr[0] = 0;
     blocked = false;
     restore();
@@ -463,10 +541,10 @@ static bool valid_pattern(const char *pattern)
 static void list_files(void)
 {
     struct cbm_dirent entry;
-    static char names[24][17];
+    static char names[40][17];
     char pattern[21] = "*.*";
     char path[24], title[52];
-    unsigned char count = 0, n = 0, k, at;
+    unsigned char count = 0, n = 0, k, at, top;
     if (blocked || !prompt_edit("Dir", pattern, 20, true)) return;
     if (!valid_pattern(pattern)) {
         message("Enter a filename or wildcard for device 8");
@@ -478,7 +556,7 @@ static void list_files(void)
         message("Unable to read device 8");
         return;
     }
-    while (count < 24 && !cbm_readdir(3, &entry)) {
+    while (count < sizeof(names) / sizeof(names[0]) && !cbm_readdir(3, &entry)) {
         if (entry.type == CBM_T_PRG || entry.type == CBM_T_SEQ) {
             at = count++;
             while (at && strcmp(names[at - 1], entry.name) > 0) {
@@ -494,10 +572,14 @@ static void list_files(void)
     strcat(title, pattern);
     for (;;) {
         text_row(0, title, HEADER);
+        top = n < ROWS ? 0 : ROWS;
         for (k = 0; k < ROWS; ++k)
-            text_row(k + 1, k < count ? names[k] : "", k == n && count ? CURSOR : NORMAL);
-        message(" 1 Retrieve   F1 Cancel");
+            text_row(k + 1, top + k < count ? names[top + k] : "",
+                     top + k == n && count ? CURSOR : NORMAL);
+        message(" 1 Retrieve   < > Page   F1 Cancel");
         k = key_wait();
+        if (k == '<') n = 0;
+        if (k == '>' && count > ROWS) n = ROWS;
         if ((k == CH_CURS_UP || k == CH_CURS_LEFT) && n) --n;
         if ((k == CH_CURS_DOWN || k == CH_CURS_RIGHT) && n + 1 < count) ++n;
         if (k == CH_F1 || k == CH_STOP || k == ESC) {
@@ -513,50 +595,267 @@ static void list_files(void)
     }
 }
 
-static bool find_forward(void)
+/* Search only complete tokens. Lowercase letters match either case. */
+static bool match_text(Pos start, Pos limit, Pos *end)
 {
-    unsigned char n, matching;
-    Pos p, q, top = doc_size();
+    const char *needle = query;
+    unsigned char c;
+    while (*needle && start < limit) {
+        c = doc_at(start++);
+        if (c == 13 || c == 0xa0) c = ' ';
+        if (c == 0xa9) c = '-';
+        if (c >= 'A' && c <= 'Z' && *needle >= 'a' && *needle <= 'z')
+            c += 'a' - 'A';
+        if (c != (unsigned char)*needle++) return false;
+    }
+    *end = start;
+    return !*needle;
+}
 
-    n = strlen(query);
-    if (!n) return false;
-    message("Searching. F1 cancels.");
-    for (p = cursor; p < top;) {
-        q = p;
-        matching = 0;
-        while (matching < n && q < top && doc_at(q) == query[matching]) {
-            ++matching;
-            ++q;
-        }
-        if (matching == n) {
-            cursor = p;
-            message("Found");
+static bool find_text(Pos *start, Pos *end, Pos lower, Pos upper, bool backward)
+{
+    Pos from = *start;
+    unsigned length;
+    while (from >= lower && from < upper) {
+        if (match_text(from, upper, end)) {
+            *start = from;
             return true;
         }
-        matching = doc_token(p);
-        p += matching ? matching : 1;
-        if (cbm_k_getin() == CH_F1) {
-            message("Search canceled");
-            return false;
+        length = cbm_k_getin();
+        if (length == CH_F1 || length == CH_STOP) break;
+        if (backward) {
+            if (from == lower) break;
+            from = doc_previous(from);
+        } else {
+            length = doc_token(from);
+            from += length ? length : 1;
         }
     }
-    message("No match");
     return false;
 }
 
-static bool search(bool replace)
+static bool search_prompt(const char *caption, char *input, bool *backward)
 {
-    char replacement[49] = "";
-    if (!prompt(replace ? "Find text to replace" : "Search forward", query, 48))
-        return false;
-    if (replace && !prompt("Replace with", replacement, 48)) return false;
-    if (!find_forward() || !replace) return false;
-    if (doc_replace(cursor, cursor + strlen(query), replacement, strlen(replacement))) {
-        message("Replaced one match");
-        return true;
+    char bar[80];
+    unsigned char length = strlen(input), key;
+    bool entered = false;
+    for (;;) {
+        strcpy(bar, caption);
+        strcat(bar, *backward ? " backward: " : " forward: ");
+        strcat(bar, input);
+        message(bar);
+        key = key_wait();
+        if (key == CH_F1 || key == CH_STOP) {
+            message("");
+            return false;
+        }
+        if (key == CH_F2 || key == CH_ENTER || key == ESC) return true;
+        if (!entered && (key == CH_CURS_UP || key == CH_CURS_DOWN))
+            *backward = key == CH_CURS_UP;
+        if (key == CH_DEL && length) {
+            entered = true;
+            input[--length] = 0;
+        } else if (key >= 32 && key <= 126) {
+            if (!entered) length = 0;
+            entered = true;
+            if (length < 48) input[length++] = key;
+            input[length] = 0;
+        }
     }
-    message("Replacement could not be applied");
-    return false;
+}
+
+static bool search(bool backward, bool replace)
+{
+    char term[49], replacement[49] = "";
+    Pos original = cursor, start, end, lower = 0, upper = doc_size();
+    bool replaced = false, found = false;
+    signed char ask = 0, answer;
+    unsigned count;
+    if (replace) {
+        if (doc_readonly) {
+            message("Document is read-only");
+            return false;
+        }
+        ask = decision(" Confirm each replacement? (Y/N)");
+        if (ask < 0) return false;
+    }
+    strcpy(term, query);
+    if (!search_prompt(" Search", term, &backward) || !term[0]) return false;
+    if (replace && !search_prompt(" Replace", replacement, &backward)) return false;
+    if (blocked && replace) {
+        lower = mark < cursor ? mark : cursor;
+        upper = mark > cursor ? mark : cursor;
+    }
+    start = blocked && replace ? (backward ? upper : lower) : cursor;
+    if (!replace && last_match_valid && original == last_match_cursor &&
+        !strcmp(term, query) && !backward && start < upper)
+        start += doc_token(start);
+    if (backward && start) start = doc_previous(start);
+    else if (backward && !start) return false;
+    strcpy(query, term);
+    count = strlen(replacement);
+    message(" Searching. F1 cancels.");
+    while (find_text(&start, &end, lower, upper, backward)) {
+        found = true;
+        cursor = start;
+        if (!replace) {
+            last_match_cursor = cursor;
+            last_match_valid = true;
+            break;
+        }
+        answer = 1;
+        if (ask) {
+            render_from(0);
+            show_position();
+            answer = decision(" Replace this match? (Y/N)");
+            cursor_off();
+            if (answer < 0) break;
+        }
+        if (answer) {
+            if (!doc_replace(start, end, replacement, count)) {
+                message("Replacement exceeds document capacity");
+                return replaced;
+            }
+            upper = upper - (end - start) + count;
+            if (blocked && mark > start) mark = mark - (end - start) + count;
+            if (line_start[0] > start) {
+                line_start[0] = 0;
+                line_attr[0] = 0;
+            }
+            end = start + count;
+            replaced = true;
+        }
+        if (backward && start > lower) start = doc_previous(start);
+        else if (backward) break;
+        else start = end;
+    }
+    message(found ? (replace ? " Replace finished" : " Found") : " No match");
+    return replaced;
+}
+
+#define VERA_REG (*(volatile unsigned char *)0x9f20)
+#define VERA_AH (*(volatile unsigned char *)0x9f22)
+#define VERA_DATA (*(volatile unsigned char *)0x9f23)
+#define VERA_CONTROL (*(volatile unsigned char *)0x9f25)
+#define VERA_VIDEO (*(volatile unsigned char *)0x9f29)
+#define VERA_SCALE_X (*(volatile unsigned char *)0x9f2a)
+#define VERA_SCALE_Y (*(volatile unsigned char *)0x9f2b)
+#define VERA_LAYER_CONFIG (*(volatile unsigned char *)0x9f2d)
+#define VERA_LAYER_TILEBASE (*(volatile unsigned char *)0x9f2f)
+
+static void bitmap_run(unsigned address, unsigned count, unsigned char pixel)
+{
+    VERA_REG = address;
+    *(volatile unsigned char *)0x9f21 = address >> 8;
+    VERA_AH = 0x10;
+    while (count--) VERA_DATA = pixel;
+}
+
+static unsigned word_at(Pos p)
+{
+    unsigned lo = doc_at(p);
+    return lo | (unsigned)doc_at(p + 1) << 8;
+}
+
+static void page_margins(Pos p, unsigned *margins)
+{
+    unsigned char subgroup = doc_at(p + 1);
+    if (subgroup == 1 || subgroup == 5) {
+        unsigned char index = subgroup == 1 ? 0 : 2;
+        margins[index] = word_at(p + 8);
+        margins[index + 1] = word_at(p + 10);
+    }
+}
+
+/* The preview rasterizes page and text metrics in 320x240. One byte is two pixels. */
+static void view_document(void)
+{
+    Pos p = 0, starts[32], size = doc_size();
+    unsigned margins[4], n, row, address;
+    unsigned char page = 0, c, key, x, cols, max_rows, page_x, page_y;
+    unsigned char config, tilebase, video, sx, sy, attr;
+    bool done = false;
+    VERA_CONTROL = 0;
+    config = VERA_LAYER_CONFIG;
+    tilebase = VERA_LAYER_TILEBASE;
+    video = VERA_VIDEO;
+    sx = VERA_SCALE_X;
+    sy = VERA_SCALE_Y;
+    VERA_LAYER_CONFIG = 6;
+    VERA_LAYER_TILEBASE = 0;
+    VERA_SCALE_X = VERA_SCALE_Y = 64;
+    VERA_VIDEO = (video & 15) | 16;
+    starts[0] = 0;
+    do {
+        p = 0;
+        for (n = 0; n < 4; ++n) margins[n] = 1200;
+        while (p < size) {
+            n = doc_token(p);
+            if (p >= starts[page] && (doc_at(p) != 0xd0 || n != 16)) break;
+            if (n == 16 && doc_at(p) == 0xd0) page_margins(p, margins);
+            p += n ? n : 1;
+        }
+        page_x = margins[0] / 120 > 45 ? 45 : margins[0] / 120;
+        page_y = margins[2] / 60 > 90 ? 90 : margins[2] / 60;
+        cols = 82 - page_x - (margins[1] / 120 > 35 ? 35 : margins[1] / 120);
+        max_rows = (218 - page_y - (margins[3] / 60 > 90 ? 90 : margins[3] / 60)) / 3;
+        bitmap_run(0, 38400u, 0xcc);
+        for (row = 10; row < 230; ++row) bitmap_run(row * 160 + 37, 86, 0x11);
+        row = 11 + page_y;
+        x = attr = 0;
+        while (p < size && row < 11u + page_y + 3u * max_rows) {
+            c = doc_at(p);
+            n = doc_token(p);
+            p += n ? n : 1;
+            if (c == 12) break;
+            if ((c == 0xc3 || c == 0xc4) && n == 3) {
+                unsigned char style = doc_at(p - 2);
+                if (style == 12 || style == 14) {
+                    unsigned char bit = style == 12 ? 1 : 2;
+                    if (c == 0xc3) attr |= bit;
+                    else attr &= ~bit;
+                }
+                continue;
+            }
+            if (c == 10 || c == 0x90) {
+                row += 3;
+                x = 0;
+                continue;
+            }
+            if (c == 0xc1) x = (x | 7) + 1;
+            else if ((c >= 32 && c <= 126) || c == 0xc0 || c == 0xa9 || c == 0xa0 || c == 13 || c == 11) {
+                if (c != 32 && c != 0xa0 && c != 13 && c != 11) {
+                    address = row * 160 + 39 + page_x + x;
+                    bitmap_run(address, 1, attr & 1 ? 0x00 : 0xaa);
+                    if (attr & 2) bitmap_run(address + 160, 1, 0x00);
+                }
+                ++x;
+            }
+            if (x >= cols) {
+                x = 0;
+                row += 3;
+            }
+        }
+        do {
+            key = key_wait();
+            if (key == CH_F1 || key == CH_F7 || key == ESC || key == CH_STOP)
+                done = true;
+            else if ((key == CH_CURS_LEFT || key == CH_CURS_UP) && page) {
+                --page;
+                break;
+            } else if ((key == CH_CURS_RIGHT || key == CH_CURS_DOWN || key == CH_ENTER) &&
+                       p < size && page < 31) {
+                starts[++page] = p;
+                break;
+            }
+        } while (!done);
+    } while (!done);
+    VERA_CONTROL = 0;
+    VERA_LAYER_CONFIG = config;
+    VERA_LAYER_TILEBASE = tilebase;
+    VERA_SCALE_X = sx;
+    VERA_SCALE_Y = sy;
+    VERA_VIDEO = video;
 }
 
 static void output_menu(bool setup)
@@ -593,7 +892,9 @@ static void output_menu(bool setup)
             if (i == count) continue;
             selected = i;
         }
-        if (!setup && (selected == 7 || selected == 3)) {
+        if (!setup && selected == 5) {
+            view_document();
+        } else if (!setup && (selected == 7 || selected == 3)) {
             output_menu(true);
         } else if (!setup && (selected == 2 || selected == 4 ||
                              (selected >= 8 && selected <= 9))) {
@@ -676,16 +977,18 @@ static void commands(void)
     text_row(0, " X16Perfect | Commands", HEADER);
     for (row = 0; row < ROWS; ++row)
         text_row(row + 1, row < sizeof(items) / sizeof(items[0]) ? items[row] : (const char *)"", NORMAL);
-    message(" P Print   S Printer setup   R Retrieve   N New   F1 Cancel");
+    message(" P Print   S Printer setup   R Retrieve   T Text Out   N New   F1 Cancel");
     key = key_wait();
     restore();
     if (key == 'P' || key == 'p') output_menu(false);
     if (key == 'L' || key == 'l') { layout(); render_from(0); }
     if (key == 'S' || key == 's') output_menu(true);
     if (key == 'R' || key == 'r') retrieve_prompt();
+    if (key == 'T' || key == 't') text_out();
     if ((key == 'N' || key == 'n') &&
         (!doc_changed || confirm("Discard edits to current document? (N)"))) {
         doc_clear();
+        clip_len = 0;
         cursor = mark = line_start[0] = line_attr[0] = 0;
         blocked = false;
         filename[0] = 0;
@@ -718,9 +1021,8 @@ static bool append_visible(unsigned char key, unsigned char row)
     color = NORMAL;
     if (attr & (1u << 12)) color = 0x67;
     if (attr & (1u << 14)) color = 0x6d;
-    rows[row][2 * col] = key;
-    rows[row][2 * col + 1] = color;
-    draw_row(row + 1, rows[row]);
+    draw_character(row + 1, col, key);
+    draw_color(row + 1, col, color);
     show_cursor_at(row, col + 1);
     status();
     return true;
@@ -745,20 +1047,13 @@ static void attribute(unsigned char value)
 
 static void block_copy(bool cut)
 {
-    Pos start, end, p;
-    unsigned n;
+    Pos start, end;
     if (!blocked) return;
     start = mark < cursor ? mark : cursor;
     end = mark > cursor ? mark : cursor;
-    if (end - start > sizeof(clip)) {
+    if (!doc_copy_block(start, end)) {
         message("Block exceeds clipboard capacity");
         return;
-    }
-    p = start;
-    while (p < end) {
-        n = doc_copy(p, clip + (unsigned)(p - start), (unsigned)(end - p));
-        if (!n) return;
-        p += n;
     }
     clip_len = (unsigned)(end - start);
     if (cut && !doc_readonly) {
@@ -778,8 +1073,8 @@ static void vertical(signed char delta)
         if (line_start[0]) cursor = doc_previous(line_start[0]);
         return;
     }
-    if (delta > 0 && row == ROWS - 1) {
-        cursor = line_start[ROWS];
+    if (delta > 0 && row == edit_rows() - 1) {
+        cursor = line_start[edit_rows()];
         return;
     }
     row += delta;
@@ -808,10 +1103,14 @@ int main(void)
         cursor_off();
         first = locate_row(cursor);
         repaint = blocked ? 1 : 0;
+        if (key != CH_F2) last_match_valid = false;
         switch (key) {
             case CH_F11:
                 if (mod & 4) {
-                    if (clip_len) insert(clip, clip_len);
+                    if (clip_len) {
+                        if (doc_paste_block(cursor, clip_len)) cursor += clip_len;
+                        else message("Cannot paste block");
+                    }
                     repaint = 1;
                     break;
                 }
@@ -819,11 +1118,13 @@ int main(void)
             case CH_F3:
                 if (key == CH_F11 || (mod & 2)) {
                     reveal = !reveal;
-                    first = 0;
-                    repaint = 1;
+                    restore();
                 } else commands();
                 break;
-            case CH_F5: list_files(); break;
+            case CH_F5:
+                if (mod & 4) text_out();
+                else list_files();
+                break;
             case CH_F6: attribute(12); repaint = 1; break;
             case CH_F8: attribute(14); repaint = 1; break;
             case CH_F10:
@@ -836,10 +1137,11 @@ int main(void)
                 break;
             case CH_F1:
                 if (mod & 1) output_menu(true);
+                else if (blocked) { blocked = false; first = 0; repaint = 1; }
                 break;
             case ESC: if (blocked) { blocked = false; first = 0; repaint = 1; } message(""); break;
             case CH_F2:
-                if (search((mod & 1) != 0)) {
+                if (search((mod & 1) != 0, (mod & 2) != 0)) {
                     first = 0;
                     repaint = 1;
                 }
@@ -864,7 +1166,7 @@ int main(void)
                 else vertical(-1);
                 break;
             case CH_CURS_DOWN:
-                if (mod & 4) cursor = line_start[ROWS];
+                if (mod & 4) cursor = line_start[edit_rows()];
                 else vertical(1);
                 break;
             case CH_HOME: cursor = line_start[first]; break;

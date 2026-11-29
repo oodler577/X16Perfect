@@ -19,7 +19,9 @@ Press F1 to cancel prompts. End any active block before opening.
 
 # Try the demonstration files
 
-FORMAT.WPD has bold, underline, and a hard page break.
+FORMAT.WPD has bold, underline, and a hard page break. Press
+Shift+F7, then 6, to view the pages. Use the arrow keys to move
+between pages. F1 returns to the Print menu.
 WELCOME.TXT is a plain ASCII sample. Try opening it in a blank
 document, then try inserting it into a copy of FORMAT.WPD.
 
@@ -29,12 +31,13 @@ Use the arrows to move, Home for the start of the current screen
 line, Backspace to delete to the left, and Enter for a hard return.
 F4 or Tab inserts a tab. Ctrl+Enter inserts a hard page break.
 F6 toggles bold and F8 toggles underline. The editor uses colors
-to show these attributes. Alt+F3 or F11 toggles inline Reveal Codes.
+to show these attributes. Alt+F3 or F11 toggles split-screen Reveal Codes.
 
 F12 marks a block. Move the cursor to select text, then press
 Ctrl+C to copy or Ctrl+X to cut. Press Ctrl+V to paste.
-Use Esc to clear a block. The clipboard holds up to 2 KiB.
-F2 searches forward. Shift+F2 finds and replaces a single match.
+Use Esc to clear a block. The clipboard holds up to 8 KiB.
+F2 searches forward and Shift+F2 searches backward. Press F2 at
+the prompt to start or repeat the search. Alt+F2 replaces matches.
 
 # Save a copy and exit
 
@@ -55,11 +58,12 @@ and X16Emu HostFS, that is the folder containing X16PERF.PRG.
 On hardware or with an emulated SD card, copy GUIDE.WPD and
 the demos to the same working directory on the card.
 
-# Beta limits and help
+# File compatibility and help
 
 Basic ASCII and a subset of unencrypted WordPerfect 5.x files
 are supported. Other files can open read-only or be rejected.
-WordPerfect 4.2 import/export and graphical page preview are
-pending. Print and Printer Setup are menu-only in this Beta.
+F3 then T exports DOS Text or simple WordPerfect 4.2 documents.
+The 4.2 converter supports basic text and formatting. Documents
+with unmapped 4.2 codes are refused. Printing actions are inert.
 
 More help: https://github.com/oodler577/X16Perfect/wiki

@@ -16,7 +16,8 @@ with F5 and choose 1 Retrieve. The guide covers opening, editing, and saving.
 
 Demo files:
 - FORMAT.WPD shows bold, underline, and a hard page break.
-  Alt+F3 or F11 opens the inline Reveal Codes view.
+  Alt+F3 or F11 opens split-screen Reveal Codes.
+  Shift+F7, then 6, opens the graphical page overview.
 - WELCOME.TXT shows ASCII import. Use F10 with a new .WPD name
   to keep the original text file, since F10 saves in WordPerfect format.
 

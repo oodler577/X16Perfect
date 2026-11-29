@@ -287,7 +287,7 @@ Pos doc_previous(Pos position)
     return position - 1;
 }
 
-static bool validate_body(void)
+static bool validate_body(bool *portable)
 {
     Pos p = 0, size = doc_size();
     unsigned n, available, index;
@@ -305,11 +305,21 @@ static bool validate_body(void)
             if (c >= 0xc0) {
                 n = doc_token(p + index);
                 if (!n) return false;
-                if (c != 0xc3 && c != 0xc4 &&
+                if (c != 0xc3 && c != 0xc4 && c != 0xc0 &&
                     !(c == 0xc1 && !(doc_at(p + index + 1) & 0xf4)) &&
                     !(c == 0xd0 && n == 16 &&
-                      (doc_at(p + index + 1) == 1 || doc_at(p + index + 1) == 5)))
-                    doc_readonly = true;
+                      (doc_at(p + index + 1) == 1 || doc_at(p + index + 1) == 5))) {
+                    unsigned char group = doc_at(p + index + 1);
+                    *portable = false;
+                    if (!((c == 0xd0 &&
+                           ((group == 2 && n == 12) ||
+                            (group == 4 && (n == 208 || n == 212)) ||
+                            (group == 6 && n == 10))) ||
+                          (c == 0xd1 && group == 1 && (n == 36 || n == 39)) ||
+                          (c == 0xd3 && group == 1 && n == 10) ||
+                          (c == 0xd9 && group == 5 && n == 16)))
+                        doc_readonly = true;
+                }
                 if (n > available - index) {
                     p += index + n;
                     index = 0;
@@ -318,7 +328,7 @@ static bool validate_body(void)
                 index += n;
                 continue;
             }
-            if (c != 10 && c != 11 && c != 12 && c != 13 && c != 0xa0)
+            if (c != 10 && c != 11 && c != 12 && c != 13 && c != 0xa0 && c != 0x90 && c != 0xa9)
                 doc_readonly = true;
             ++index;
         }
@@ -342,6 +352,40 @@ static void transfer(Pos target, Pos source, Pos count)
     }
 }
 
+/* The last bank is above the maximum staging end. Its companion bank
+   in the active half is occupied by the KERNAL, which is never copied. */
+static Pos clipboard_start(void)
+{
+    return 2 * ceiling - BANK_SIZE;
+}
+
+bool doc_copy_block(Pos first, Pos last)
+{
+    Pos gap = left - floor;
+    if (first > last || last > doc_size() || last - first > BANK_SIZE)
+        return false;
+    if (first < gap) {
+        Pos end = last < gap ? last : gap;
+        transfer(clipboard_start(), first + floor, end - first);
+        if (last <= gap) return true;
+        transfer(clipboard_start() + end - first, right, last - end);
+    } else {
+        transfer(clipboard_start(), first + floor + right - left, last - first);
+    }
+    return true;
+}
+
+bool doc_paste_block(Pos position, unsigned count)
+{
+    if (doc_readonly || position > doc_size() || count > BANK_SIZE ||
+        count > right - left) return false;
+    move_gap(floor + position);
+    transfer(left, clipboard_start(), count);
+    left += count;
+    if (count) doc_changed = true;
+    return true;
+}
+
 static bool append_staged(Pos *end, Pos limit, const unsigned char *data, unsigned size)
 {
     unsigned span;
@@ -357,13 +401,13 @@ static bool append_staged(Pos *end, Pos limit, const unsigned char *data, unsign
     return true;
 }
 
-static bool stage_text(int initial, Pos *body_size)
+static bool stage_text(int initial, Pos *body_size, bool legacy)
 {
     static unsigned char output[256];
     static const unsigned char tab[] = {0xc1, 2, 0, 0, 0, 0, 0, 0, 0xc1};
     const unsigned char *data = header;
     Pos end = ceiling, limit = ceiling + (ceiling - MIN_FLOOR);
-    bool after_cr = false, after_eof = false;
+    bool after_cr = false, after_eof = false, had_legacy_code = false;
     int size = initial, i;
     unsigned used = 0;
     unsigned char c;
@@ -376,6 +420,19 @@ static bool stage_text(int initial, Pos *body_size)
             if (c == 0x1a) {
                 after_eof = true;
                 continue;
+            }
+            if (legacy && (c == 0x94 || c == 0x95 || c == 0x9c || c == 0x9d)) {
+                unsigned char gate = (c == 0x94 || c == 0x9d) ? 0xc3 : 0xc4;
+                output[used++] = gate;
+                output[used++] = c < 0x9c ? 14 : 12;
+                output[used++] = gate;
+                had_legacy_code = true;
+                goto flush_text;
+            }
+            if (legacy && (c == 0xa0 || c == 0xa9 || c == 11 || c == 13)) {
+                output[used++] = c;
+                if (c != 13) had_legacy_code = true;
+                goto flush_text;
             }
             if (c == 10 && after_cr) {
                 after_cr = false;
@@ -390,6 +447,7 @@ static bool stage_text(int initial, Pos *body_size)
                 if (c != 10 && c != 12 && (c < 32 || c > 126)) return false;
                 output[used++] = c;
             }
+flush_text:
             if (used > sizeof(output) - sizeof(tab)) {
                 doc_error = "Document exceeds capacity";
                 if (!append_staged(&end, limit, output, used)) return false;
@@ -408,12 +466,16 @@ static bool stage_text(int initial, Pos *body_size)
 
     doc_error = "Document exceeds capacity";
     if (!append_staged(&end, limit, output, used)) return false;
+    if (legacy && !had_legacy_code) {
+        doc_error = "No recognizable WordPerfect 4.2 codes";
+        return false;
+    }
     *body_size = end - ceiling;
     return true;
 }
 
 static bool stage_document(const char *name, unsigned *prefix_size_out,
-                           Pos *body_size_out, bool *readonly_out)
+                           Pos *body_size_out, bool *readonly_out, bool *portable_out)
 {
     char path[28];
     unsigned prefix, space;
@@ -422,6 +484,7 @@ static bool stage_document(const char *name, unsigned *prefix_size_out,
     Pos end, stage = ceiling, candidate_floor;
     Pos old_floor = floor, old_left = left, old_right = right, old_ceiling = ceiling;
     bool old_readonly = doc_readonly;
+    *portable_out = true;
     doc_error = "Cannot open document";
     file_name(path, name, 'R');
     BANK = 1;
@@ -433,8 +496,16 @@ static bool stage_document(const char *name, unsigned *prefix_size_out,
     n = cbm_read(CHANNEL, header, sizeof(header));
     if (n < 0) goto fail;
     if (n < 4 || memcmp(header, "\xffWPC", 4)) {
-        bool valid = stage_text(n, body_size_out);
+        bool valid = stage_text(n, body_size_out, false);
         cbm_close(CHANNEL);
+        if (!valid && !strcmp(doc_error, "Unsupported file format")) {
+            BANK = 1;
+            opened = cbm_open(CHANNEL, DRIVE, CBM_READ, path);
+            if (opened) return false;
+            n = cbm_read(CHANNEL, header, sizeof(header));
+            valid = n >= 0 && stage_text(n, body_size_out, true);
+            cbm_close(CHANNEL);
+        }
         *prefix_size_out = 0;
         *readonly_out = false;
         return valid;
@@ -470,7 +541,7 @@ static bool stage_document(const char *name, unsigned *prefix_size_out,
     left = right = ceiling = end;
     doc_readonly = false;
     {
-        bool valid = validate_body();
+        bool valid = validate_body(portable_out);
         *readonly_out = doc_readonly;
         doc_readonly = old_readonly;
         floor = old_floor;
@@ -495,8 +566,8 @@ bool doc_load(const char *name)
 {
     unsigned prefix;
     Pos size;
-    bool readonly;
-    if (!stage_document(name, &prefix, &size, &readonly)) return false;
+    bool readonly, portable;
+    if (!stage_document(name, &prefix, &size, &readonly, &portable)) return false;
     transfer(BANK_SIZE, ceiling, prefix);
     floor = body_floor(prefix);
     transfer(floor, ceiling + prefix, size);
@@ -513,15 +584,15 @@ bool doc_insert_file(const char *name, Pos position)
 {
     unsigned prefix;
     Pos size;
-    bool readonly;
+    bool readonly, portable;
 
     doc_error = "Document is read-only";
     if (doc_readonly) return false;
     doc_error = "Invalid insertion position";
     if (position > doc_size()) return false;
-    if (!stage_document(name, &prefix, &size, &readonly)) return false;
+    if (!stage_document(name, &prefix, &size, &readonly, &portable)) return false;
     doc_error = "File uses formatting that cannot be safely inserted";
-    if (readonly) return false;
+    if (readonly || !portable) return false;
     doc_error = "Insufficient document memory";
     if (size > right - left) return false;
     if (size) {
@@ -564,7 +635,66 @@ static bool name_available(const char *name)
     return status == 62;
 }
 
-static DocSaveResult write_new(const char *name, bool temporary)
+/* The text conversion drops formatting codes. The 4.2 writer requires a map. */
+static bool export_token(Pos p, DocFormat format, unsigned char *out,
+                         unsigned char *count)
+{
+    unsigned char c = doc_at(p), attribute;
+    *count = 1;
+    if (c >= 32 && c <= 126) {
+        *out = c;
+        return true;
+    }
+    if (format == DOC_FORMAT_TEXT) {
+        switch (c) {
+            case 10: case 0x90: out[0] = 13; out[1] = 10; *count = 2; break;
+            case 12: *out = 12; break;
+            case 11: case 13: case 0xa0: *out = 32; break;
+            case 0xa9: *out = 45; break;
+            case 0xc1: *out = 9; break;
+            case 0xc0: return false;
+            default: *count = 0;
+        }
+        return true;
+    }
+    switch (c) {
+        case 10: case 11: case 12: case 13: case 0xa0: case 0xa9:
+            *out = c;
+            return true;
+        case 0xc1:
+            if (doc_at(p + 1) != 2) return false;
+            *out = 9;
+            return true;
+        case 0xc3: case 0xc4:
+            attribute = doc_at(p + 1);
+            if (attribute == 12) *out = c == 0xc3 ? 0x9d : 0x9c;
+            else if (attribute == 14) *out = c == 0xc3 ? 0x94 : 0x95;
+            else return false;
+            return true;
+        default: return false;
+    }
+}
+
+static bool write_export(DocFormat format)
+{
+    Pos p;
+    unsigned used = 0;
+    unsigned char out[2], n;
+    for (p = 0; p < doc_size(); p += doc_token(p)) {
+        if (!export_token(p, format, out, &n)) return false;
+        if (used + n > sizeof(io)) {
+            BANK = 1;
+            if (!write_data(io, used)) return false;
+            used = 0;
+        }
+        memcpy(io + used, out, n);
+        used += n;
+    }
+    BANK = 1;
+    return !used || write_data(io, used);
+}
+
+static DocSaveResult write_new(const char *name, bool temporary, DocFormat format)
 {
     char path[28];
     Pos p = 0;
@@ -581,7 +711,9 @@ static DocSaveResult write_new(const char *name, bool temporary)
         return status == 63 ? DOC_SAVE_EXISTS : DOC_SAVE_FAILED;
     }
 
-    if (!prefix_size) {
+    if (format != DOC_FORMAT_NATIVE) {
+        ok = write_export(format);
+    } else if (!prefix_size) {
         ok = write_data(minimal_prefix, sizeof(minimal_prefix));
     } else {
         while (ok && prefix_pos < prefix_size) {
@@ -593,7 +725,7 @@ static DocSaveResult write_new(const char *name, bool temporary)
             prefix_pos += n;
         }
     }
-    while (ok && p < doc_size()) {
+    while (format == DOC_FORMAT_NATIVE && ok && p < doc_size()) {
         n = doc_copy(p, io, sizeof(io));
         BANK = 1;
         ok = n && write_data(io, n);
@@ -628,7 +760,7 @@ static bool can_replace(const char *name)
         && entry.access != CBM_A_RO;
 }
 
-static DocSaveResult replace_file(const char *name)
+static DocSaveResult replace_file(const char *name, DocFormat format)
 {
     static char recovery[78];
     char temporary[] = "X16P00.TMP";
@@ -646,7 +778,7 @@ static DocSaveResult replace_file(const char *name)
         temporary[4] = backup[4] = '0' + slot / 10;
         temporary[5] = backup[5] = '0' + slot % 10;
         if (!name_available(backup)) continue;
-        result = write_new(temporary, true);
+        result = write_new(temporary, true, format);
         if (result == DOC_SAVE_OK) break;
         if (result != DOC_SAVE_EXISTS) return result;
     }
@@ -687,17 +819,30 @@ static DocSaveResult replace_file(const char *name)
     return DOC_SAVE_OK;
 }
 
-DocSaveResult doc_save(const char *name, bool replace_existing)
+DocSaveResult doc_save_as(const char *name, bool replace_existing, DocFormat format)
 {
     DocSaveResult result;
     doc_error = "Document is read-only";
     if (doc_readonly) return DOC_SAVE_FAILED;
+    if (format != DOC_FORMAT_NATIVE) {
+        Pos p;
+        unsigned char out[2], n;
+        doc_error = "This document has codes the selected format cannot export";
+        for (p = 0; p < doc_size(); p += doc_token(p))
+            if (!export_token(p, format, out, &n)) return DOC_SAVE_FAILED;
+    }
     if (replace_existing) {
-        result = replace_file(name);
+        result = replace_file(name, format);
     } else {
-        result = write_new(name, false);
+        result = write_new(name, false, format);
         if (result == DOC_SAVE_OK) doc_error = 0;
     }
-    if (result == DOC_SAVE_OK) doc_changed = false;
+    if (result == DOC_SAVE_OK && format == DOC_FORMAT_NATIVE) doc_changed = false;
     return result;
+}
+
+
+DocSaveResult doc_save(const char *name, bool replace_existing)
+{
+    return doc_save_as(name, replace_existing, DOC_FORMAT_NATIVE);
 }
