@@ -127,5 +127,9 @@ be read independently of the earlier KERNAL tick table.
 | 8 MHz / 2 MiB | 512 KiB | 78.04 s | 79.32 s, found |
 
 The updated storage diagnostic again produced byte-identical documents with
-only the two expected insertions for 64 and 128 KiB at 2 MHz and 128 KiB at
-8 MHz / 512 KiB.
+only the two expected insertions for 64 and 128 KiB at 2 MHz, 128 KiB at
+8 MHz / 512 KiB, and 512 KiB at 8 MHz / 2 MiB. The expanded run recorded
+2,103 open ticks, 1,578 stream-scan ticks, and 934 save ticks
+(35.05 s, 26.30 s, and 15.57 s at 60 ticks per second). Exit R49 normally
+before reading the SD image from the host. Its final directory update can
+remain buffered while the emulator window is open.
