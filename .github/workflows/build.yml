@@ -89,6 +89,8 @@ jobs:
               flags=(--latest=false --notes-from-tag)
             elif [[ "$RELEASE_TAG" == *-* ]]; then
               flags+=(--prerelease --latest=false)
+            else
+              flags=(--notes-from-tag)
             fi
             gh release create "$RELEASE_TAG" --verify-tag --draft "${flags[@]}" --title "$title"
           fi
