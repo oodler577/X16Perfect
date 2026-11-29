@@ -595,19 +595,20 @@ static void list_files(void)
     }
 }
 
+static bool search_char(unsigned char c, unsigned char wanted)
+{
+    if (c == 13 || c == 0xa0) c = ' ';
+    if (c == 0xa9) c = '-';
+    if (c >= 'A' && c <= 'Z' && wanted >= 'a' && wanted <= 'z') c += 'a' - 'A';
+    return c == wanted;
+}
+
 /* Search only complete tokens. Lowercase letters match either case. */
 static bool match_text(Pos start, Pos limit, Pos *end)
 {
     const char *needle = query;
-    unsigned char c;
-    while (*needle && start < limit) {
-        c = doc_at(start++);
-        if (c == 13 || c == 0xa0) c = ' ';
-        if (c == 0xa9) c = '-';
-        if (c >= 'A' && c <= 'Z' && *needle >= 'a' && *needle <= 'z')
-            c += 'a' - 'A';
-        if (c != (unsigned char)*needle++) return false;
-    }
+    while (*needle && start < limit)
+        if (!search_char(doc_at(start++), *needle++)) return false;
     *end = start;
     return !*needle;
 }
@@ -615,20 +616,35 @@ static bool match_text(Pos start, Pos limit, Pos *end)
 static bool find_text(Pos *start, Pos *end, Pos lower, Pos upper, bool backward)
 {
     Pos from = *start;
-    unsigned length;
+    unsigned length, cached = 0, index = 0;
+    unsigned char c, poll = 0;
     while (from >= lower && from < upper) {
-        if (match_text(from, upper, end)) {
+        if (backward) c = doc_at(from);
+        else {
+            if (index >= cached) {
+                cached = doc_copy(from, line_bytes, sizeof(line_bytes));
+                index = 0;
+            }
+            c = line_bytes[index];
+        }
+        if (search_char(c, query[0]) && match_text(from, upper, end)) {
             *start = from;
             return true;
         }
-        length = cbm_k_getin();
-        if (length == CH_F1 || length == CH_STOP) break;
+        if (!(++poll & 31)) {
+            c = cbm_k_getin();
+            if (c == CH_F1 || c == CH_STOP) break;
+        }
         if (backward) {
             if (from == lower) break;
             from = doc_previous(from);
         } else {
-            length = doc_token(from);
-            from += length ? length : 1;
+            c = line_bytes[index];
+            length = c < 0xc0 ? 1 : doc_token(from);
+            if (!length) length = 1;
+            from += length;
+            if (length >= cached - index) index = cached;
+            else index += length;
         }
     }
     return false;

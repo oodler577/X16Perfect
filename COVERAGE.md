@@ -82,8 +82,18 @@ Codes with F1 and F11, case-aware forward search, repeat, backward search,
 and unprompted replacement of all matching ordinary text. The two-page
 bitmap test checked both rendered pages in VERA and confirmed that F1
 returned to the Print menu and then to the same editing position. This is
-a fixed-paper page overview. It needs letterforms, paper size and orientation,
-faithful word wrapping and pagination, and the full print-menu replay.
+a fixed-paper page overview. Letterforms, paper size and orientation, and
+faithful word wrapping and pagination remain open. The native Print and
+Printer Setup replay confirmed every currently exposed output and setup
+choice and canceled a confirmation. The editor returned to the same
+document and cursor, and a HostFS directory-wide byte comparison showed
+that no files were added or modified. DOS submenu and cancellation parity
+remain open.
+
+In the full-card R49 replay at 8 MHz / 512 KiB, the editor reported that the
+write failed and the original was kept. After removing the SD image from
+the emulator, a partition-offset extraction confirmed the original file
+was byte-identical.
 
 
 The current PRG's blank-document GUI replay captured 40 of 40 individual
