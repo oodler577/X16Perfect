@@ -23,3 +23,10 @@ Demo files:
 
 Source and documentation:
 https://github.com/oodler577/X16Perfect/wiki
+
+Recovery copies
+---------------
+After 15 seconds without a keypress, edited documents get a recovery copy on
+device 8, including Untitled. The message line shows the recovery filename.
+From a blank document, press Shift+F10 to retrieve that file, then use F10 to
+save it under the desired name.

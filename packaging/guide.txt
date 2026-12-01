@@ -67,3 +67,6 @@ The 4.2 converter supports basic text and formatting. Documents
 with unmapped 4.2 codes are refused. Printing actions are inert.
 
 More help: https://github.com/oodler577/X16Perfect/wiki
+
+# Recovery copies
+After 15 seconds without a keypress, the editor makes a recovery copy on device 8, even for Untitled. The message line names the copy. From a blank document, use Shift+F10 to retrieve it and F10 to save it under the name you want.

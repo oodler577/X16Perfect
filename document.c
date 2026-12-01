@@ -24,6 +24,7 @@ static const unsigned char minimal_prefix[76] = {
 
 bool doc_readonly;
 bool doc_changed;
+bool doc_recovery_pending;
 const char *doc_error;
 
 extern int __fastcall__ read_block(unsigned char count, void *target);
@@ -175,7 +176,7 @@ void doc_clear(void)
     right = ceiling;
     prefix_size = 0;
     doc_readonly = false;
-    doc_changed = false;
+    doc_changed = doc_recovery_pending = false;
 }
 
 Pos doc_size(void)
@@ -222,7 +223,7 @@ bool doc_insert(Pos position, const void *source, unsigned count)
         bytes += n;
         count -= n;
     }
-    doc_changed = true;
+    doc_changed = doc_recovery_pending = true;
     return true;
 }
 
@@ -231,7 +232,7 @@ void doc_delete(Pos first, Pos last)
     if (doc_readonly || first >= last || last > doc_size()) return;
     move_gap(first + floor);
     right += last - first;
-    doc_changed = true;
+    doc_changed = doc_recovery_pending = true;
 }
 
 bool doc_replace(Pos first, Pos last, const void *bytes, unsigned count)
@@ -382,7 +383,7 @@ bool doc_paste_block(Pos position, unsigned count)
     move_gap(floor + position);
     transfer(left, clipboard_start(), count);
     left += count;
-    if (count) doc_changed = true;
+    if (count) doc_changed = doc_recovery_pending = true;
     return true;
 }
 
@@ -575,7 +576,7 @@ bool doc_load(const char *name)
     right = ceiling;
     prefix_size = prefix;
     doc_readonly = readonly;
-    doc_changed = false;
+    doc_changed = doc_recovery_pending = false;
     doc_error = 0;
     return true;
 }
@@ -599,7 +600,7 @@ bool doc_insert_file(const char *name, Pos position)
         move_gap(floor + position);
         transfer(left, ceiling + prefix, size);
         left += size;
-        doc_changed = true;
+        doc_changed = doc_recovery_pending = true;
     }
     doc_error = 0;
     return true;
@@ -837,7 +838,7 @@ DocSaveResult doc_save_as(const char *name, bool replace_existing, DocFormat for
         result = write_new(name, false, format);
         if (result == DOC_SAVE_OK) doc_error = 0;
     }
-    if (result == DOC_SAVE_OK && format == DOC_FORMAT_NATIVE) doc_changed = false;
+    if (result == DOC_SAVE_OK && format == DOC_FORMAT_NATIVE) doc_changed = doc_recovery_pending = false;
     return result;
 }
 
@@ -845,4 +846,31 @@ DocSaveResult doc_save_as(const char *name, bool replace_existing, DocFormat for
 DocSaveResult doc_save(const char *name, bool replace_existing)
 {
     return doc_save_as(name, replace_existing, DOC_FORMAT_NATIVE);
+}
+
+bool doc_save_recovery(char *name)
+{
+    char candidate[] = "X16A00.WPD";
+    unsigned char slot;
+    DocSaveResult result;
+
+    if (doc_readonly || !doc_recovery_pending) return false;
+    if (*name) {
+        result = name_available(name) ? write_new(name, true, DOC_FORMAT_NATIVE)
+                                      : replace_file(name, DOC_FORMAT_NATIVE);
+        if (result != DOC_SAVE_OK) return false;
+    } else {
+        for (slot = 0; slot < 100; ++slot) {
+            candidate[4] = '0' + slot / 10;
+            candidate[5] = '0' + slot % 10;
+            result = write_new(candidate, true, DOC_FORMAT_NATIVE);
+            if (result == DOC_SAVE_EXISTS) continue;
+            if (result != DOC_SAVE_OK) return false;
+            strcpy(name, candidate);
+            break;
+        }
+        if (slot == 100) return false;
+    }
+    doc_recovery_pending = false;
+    return true;
 }

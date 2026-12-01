@@ -36,6 +36,8 @@ Pos doc_previous(Pos position);
 
 extern bool doc_readonly;
 extern bool doc_changed;
+extern bool doc_recovery_pending;
+bool doc_save_recovery(char *name);
 extern const char *doc_error;
 
 #endif

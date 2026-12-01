@@ -32,6 +32,7 @@ RUN
 - F6 toggles bold and F8 toggles underline. X16Perfect represents these with text colors. Alt+F3 or F11 toggles split-screen Reveal Codes. Use Left/Right to move across code records and Backspace to remove a record to the left.
 - F2 searches forward and Shift+F2 searches backward. Alt+F2 replaces matches with optional confirmation. Press F2 at the search prompt to reuse the previous term. Alt+F4 or F12 marks a block, with a 8 KiB clipboard available through Ctrl+C, Ctrl+X and Ctrl+V.
 - F10 offers the current filename. Accept it with Enter, or enter another name. If that file exists, press Y to replace it. Enter defaults to No and F1 or Esc cancels. Replacement writes a complete temporary copy before moving the original. F7 offers to save unsaved edits, then asks for exit confirmation.
+- After 15 seconds without a keypress, X16Perfect saves changed text to a separate recovery copy on device 8, even for an untitled document. A message shows when the copy is being saved and names it when it finishes. Recovery files use names such as `X16A00.WPD`. Retrieve one from a blank document with Shift+F10 and use F10 to save under the name you want. The editor keeps recovery files across sessions.
 - Layout entries insert document margin records and hard page breaks. Margin fields use integer 1200ths of an inch. The editor’s screen wrap has its own dimensions.
 - Shift+F7 opens Print. Choose 6 View Document for a graphical page overview. Use the arrows to change pages and F1 to return. Printing and printer configuration are intentional no-ops.
 
@@ -54,7 +55,7 @@ See [COVERAGE.md](COVERAGE.md) for native tests and [REFERENCE.md](REFERENCE.md)
 
 ## CI packages
 
-GitHub Actions builds the native PRG and storage diagnostic on pushes and pull requests targeting `master`. The `X16Perfect` artifact contains the standalone PRG and the Windows ZIP. The ZIP also includes the launcher, in-editor guide, and demo documents.
+GitHub Actions builds the native PRG and storage diagnostics and replays the cursor and recovery regressions in X16Emu R49 on pushes and pull requests targeting `master`. The `X16Perfect` artifact contains the standalone PRG and the Windows ZIP. The ZIP also includes the launcher, in-editor guide, and demo documents.
 
 To produce the same Windows package locally, build with `make` and run `python3 scripts/package.py dist/X16Perfect-Windows.zip`.
 

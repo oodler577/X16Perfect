@@ -17,6 +17,7 @@
 
 extern void screen_setup(void);
 extern unsigned bank_count(void);
+extern unsigned ticks(void);
 extern unsigned char modifiers(void);
 extern void __fastcall__ draw_row(unsigned char row, const unsigned char *cells);
 extern void __fastcall__ draw_changed_row(unsigned char row, const unsigned char *cells);
@@ -42,9 +43,14 @@ static char query[49];
 static Pos last_match_cursor;
 static bool last_match_valid;
 static unsigned clip_len;
-static signed char shift_pending;
 
 static bool insert(const unsigned char *bytes, unsigned count);
+static char recovery_name[12];
+
+static bool hard_break(unsigned char c)
+{
+    return c == 10 || c == 12 || c == 0x90;
+}
 
 static const char banner[] = " X16Perfect | Document";
 static const char shortcuts[] = " F3 Commands   F5 Files   F6 Bold   F8 Underline   F10 Save   Alt+F3 Codes";
@@ -133,15 +139,14 @@ static void cursor_off(void)
 
 static void render_pane(unsigned char first, unsigned char height,
                         unsigned char offset, Pos *starts, unsigned *attrs,
-                        bool codes, signed char shift)
+                        bool codes)
 {
     Pos p, first_selected, last_selected, size = doc_size();
     Pos cache_first = size;
     unsigned n = 0, i, length, attr;
-    Pos old_next, wrap;
+    Pos wrap;
     unsigned wrap_attr;
     unsigned char wrap_x;
-    unsigned old_attr;
     unsigned char y, x, c, param, color, xstart;
     const char *label;
     bool ends_line;
@@ -150,8 +155,6 @@ static void render_pane(unsigned char first, unsigned char height,
     p = starts[first];
     attr = attrs[first];
     for (y = first; y < height; ++y) {
-        old_next = starts[y + 1];
-        old_attr = attrs[y + 1];
         starts[y] = p;
         attrs[y] = attr;
         paint(work, NORMAL);
@@ -174,7 +177,7 @@ static void render_pane(unsigned char first, unsigned char height,
                 length = 1;
             }
             xstart = x;
-            ends_line = c == 10 || c == 12 || c == 0x90;
+            ends_line = hard_break(c);
             color = attr & (1u << 12) ? 0x67 : NORMAL;
             if (attr & (1u << 14)) color = 0x6d;
             if (blocked && p >= first_selected && p < last_selected) color = 0x16;
@@ -213,11 +216,7 @@ static void render_pane(unsigned char first, unsigned char height,
             attr = wrap_attr;
             while (wrap_x < WIDTH) put_cell(wrap_x++, ' ', NORMAL);
         }
-        draw_changed_row(y + offset + 1, work);
-        if (shift && !blocked && old_attr == attr && p == old_next + shift) {
-            for (++y; y <= height; ++y) starts[y] += shift;
-            return;
-        }
+        if (offset < ROWS) draw_changed_row(y + offset + 1, work);
     }
     starts[height] = p;
     attrs[height] = attr;
@@ -230,9 +229,7 @@ static unsigned char edit_rows(void)
 
 static void render_from(unsigned char first)
 {
-    render_pane(first, edit_rows(), 0, line_start, line_attr, false,
-                reveal ? 0 : shift_pending);
-    shift_pending = 0;
+    render_pane(first, edit_rows(), 0, line_start, line_attr, false);
     codes_valid = false;
 }
 
@@ -242,7 +239,7 @@ static unsigned char locate_row(Pos p)
     while (row < edit_rows() - 1 && line_start[row + 1] <= p &&
            line_start[row + 1] > line_start[row]) ++row;
     if (p == doc_size() && row && line_start[row] == p &&
-        doc_at(p - 1) != 10 && doc_at(p - 1) != 12)
+        !hard_break(doc_at(doc_previous(p))))
         --row;
     return row;
 }
@@ -284,7 +281,7 @@ static void show_codes_cursor(unsigned char row)
         (cursor >= code_start[CODE_ROWS] && cursor < doc_size())) {
         code_start[0] = line_start[row];
         code_attr[0] = line_attr[row];
-        render_pane(0, CODE_ROWS, EDIT_ROWS + 1, code_start, code_attr, true, 0);
+        render_pane(0, CODE_ROWS, EDIT_ROWS + 1, code_start, code_attr, true);
         codes_valid = true;
     }
     while (code_row + 1 < CODE_ROWS && code_start[code_row + 1] <= cursor &&
@@ -332,39 +329,72 @@ static void restore(void)
     text_row(29, shortcuts, HEADER);
 }
 
+static unsigned attributes_before(Pos end)
+{
+    Pos p = 0;
+    unsigned attr = 0, n;
+    unsigned char code, value;
+    while (p < end) {
+        code = doc_at(p);
+        n = doc_token(p);
+        if ((code == 0xc3 || code == 0xc4) && n == 3) {
+            value = doc_at(p + 1);
+            if (value < 16) {
+                if (code == 0xc3) attr |= 1u << value;
+                else attr &= ~(1u << value);
+            }
+        }
+        p += n ? n : 1;
+    }
+    return attr;
+}
+
+static void anchor_at(Pos target)
+{
+    Pos starts[2], p;
+    unsigned attrs[2];
+    starts[0] = target;
+    while (starts[0]) {
+        p = doc_previous(starts[0]);
+        if (hard_break(doc_at(p))) break;
+        starts[0] = p;
+    }
+    attrs[0] = attributes_before(starts[0]);
+    while (starts[0] < target) {
+        render_pane(0, 1, ROWS, starts, attrs, false);
+        if (starts[1] > target ||
+            (starts[1] == doc_size() && !hard_break(doc_at(doc_previous(starts[1])))))
+            break;
+        starts[0] = starts[1];
+        attrs[0] = attrs[1];
+    }
+    line_start[0] = starts[0];
+    line_attr[0] = attrs[0];
+    render_from(0);
+}
+
+static bool below_view(Pos position, unsigned char height)
+{
+    Pos end = line_start[height];
+    return position > end || (position == end && end > line_start[height - 1] &&
+           (end < doc_size() || hard_break(doc_at(doc_previous(end)))));
+}
+
+static void scroll_down(unsigned char height)
+{
+    line_start[0] = line_start[height / 2];
+    line_attr[0] = line_attr[height / 2];
+    render_from(0);
+}
+
 static void show_position(void)
 {
     unsigned char height = edit_rows();
-    if (cursor < line_start[0] || cursor > line_start[height] ||
-        (cursor == line_start[height] && cursor < doc_size())) {
-        if (cursor > line_start[0] && cursor == line_start[height]) {
-            line_start[0] = line_start[height / 2];
-            line_attr[0] = line_attr[height / 2];
-        } else {
-            line_start[0] = cursor;
-            line_attr[0] = 0;
-            /* Recover inline attributes when jumping outside the viewport. */
-            {
-                Pos p = 0;
-                unsigned n;
-                unsigned char code, value;
-                while (p < cursor) {
-                    code = doc_at(p);
-                    n = doc_token(p);
-                    if (!n) n = 1;
-                    if ((code == 0xc3 || code == 0xc4) && n == 3) {
-                        value = doc_at(p + 1);
-                        if (value < 16) {
-                            if (code == 0xc3) line_attr[0] |= 1u << value;
-                            else line_attr[0] &= ~(1u << value);
-                        }
-                    }
-                    p += n;
-                }
-            }
-        }
-        render_from(0);
-    }
+    if (below_view(cursor, height) && line_start[height / 2] > line_start[0] &&
+        cursor - line_start[height] <= 1)
+        scroll_down(height);
+    if (cursor < line_start[0] || below_view(cursor, height))
+        anchor_at(cursor);
     {
         unsigned char row = locate_row(cursor);
         show_cursor_at(row, column_at(row, cursor));
@@ -459,7 +489,10 @@ static bool save_as(DocFormat format)
         result = doc_save_as(name, true, format);
     }
     if (result == DOC_SAVE_OK) {
-        if (format == DOC_FORMAT_NATIVE) strcpy(filename, name);
+        if (format == DOC_FORMAT_NATIVE) {
+            strcpy(filename, name);
+            if (!stricmp(name, recovery_name)) recovery_name[0] = 0;
+        }
         if (doc_error) message(doc_error);
         else message("Document saved");
         return true;
@@ -505,7 +538,10 @@ static bool retrieve(const char *name)
             message(doc_error);
             return false;
         }
-        render_from(locate_row(cursor));
+        {
+            unsigned char row = locate_row(cursor);
+            render_from(row ? row - 1 : 0);
+        }
         return true;
     }
     if (!doc_load(name)) {
@@ -514,6 +550,7 @@ static bool retrieve(const char *name)
     }
     strcpy(filename, name);
     clip_len = 0;
+    recovery_name[0] = 0;
     cursor = mark = line_start[0] = line_attr[0] = 0;
     blocked = false;
     restore();
@@ -1017,6 +1054,7 @@ static void commands(void)
     if ((key == 'N' || key == 'n') &&
         (!doc_changed || confirm("Discard edits to current document? (N)"))) {
         doc_clear();
+        recovery_name[0] = 0;
         clip_len = 0;
         cursor = mark = line_start[0] = line_attr[0] = 0;
         blocked = false;
@@ -1099,20 +1137,46 @@ static void vertical(signed char delta)
     Pos next;
     unsigned n;
     if (delta < 0 && !row) {
-        if (line_start[0]) cursor = doc_previous(line_start[0]);
-        return;
+        if (!line_start[0]) return;
+        anchor_at(doc_previous(line_start[0]));
+    } else if (delta > 0 && row == edit_rows() - 1) {
+        if (!below_view(line_start[edit_rows()], edit_rows())) return;
+        scroll_down(edit_rows());
+        row = locate_row(cursor) + 1;
+    } else {
+        row += delta;
     }
-    if (delta > 0 && row == edit_rows() - 1) {
-        cursor = line_start[edit_rows()];
-        return;
-    }
-    row += delta;
     cursor = line_start[row];
     while (cursor < line_start[row + 1]) {
         n = doc_token(cursor);
         next = cursor + (n ? n : 1);
-        if (next >= line_start[row + 1] || column_at(row, next) > column) break;
+        if (next > line_start[row + 1] ||
+            (next == line_start[row + 1] && (next < doc_size() ||
+                hard_break(doc_at(cursor)))) ||
+            column_at(row, next) > column) break;
         cursor = next;
+    }
+}
+
+static unsigned char editor_key(void)
+{
+    unsigned started = ticks();
+    unsigned char key;
+    char notice[40];
+    for (;;) {
+        key = cbm_k_getin();
+        if (key) return key;
+        if (doc_recovery_pending && (unsigned)(ticks() - started) >= 15u * 60u) {
+            message(" Saving recovery copy...");
+            if (doc_save_recovery(recovery_name)) {
+                strcpy(notice, " Recovery saved: ");
+                strcat(notice, recovery_name);
+                message(notice);
+            } else {
+                message(" Recovery save failed. F10 saves manually.");
+            }
+            started = ticks();
+        }
     }
 }
 
@@ -1127,7 +1191,7 @@ int main(void)
     show_position();
 
     while (running) {
-        key = key_wait();
+        key = editor_key();
         mod = modifiers();
         cursor_off();
         first = locate_row(cursor);
@@ -1204,7 +1268,6 @@ int main(void)
                     n = (unsigned)(cursor - doc_previous(cursor));
                     doc_delete(cursor - n, cursor);
                     cursor -= n;
-                    if (first) --first;
                     repaint = 1;
                 }
                 break;
@@ -1219,17 +1282,14 @@ int main(void)
             default:
                 if (key >= 32 && key <= 126) {
                     if (append_visible(key, first)) continue;
-                    if (insert(&key, 1)) shift_pending = 1;
+                    insert(&key, 1);
                     repaint = 1;
                 }
                 break;
         }
         if (repaint) {
-            if (cursor < line_start[0]) {
-                line_start[0] = cursor;
-                first = 0;
-            }
-            render_from(blocked ? 0 : first);
+            if (cursor < line_start[0]) anchor_at(cursor);
+            else render_from(blocked || !first ? 0 : first - 1);
         }
         if (running) {
             status();

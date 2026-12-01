@@ -1,5 +1,6 @@
 #include <ascii_charmap.h>
 #include <cbm.h>
+#include <string.h>
 #include "../document.h"
 
 extern unsigned bank_count(void);
@@ -23,6 +24,8 @@ int main(void)
 {
     static const char first[] = "original";
     static const char second[] = "replacement";
+
+    char recovery[12] = "";
 
     cbm_k_bsout(0x0f);
     doc_init(bank_count());
@@ -52,6 +55,19 @@ int main(void)
     if (!has_body("CHECK.WPD", second, sizeof(second) - 1) ||
         !has_body("X16P00.BAK", first, sizeof(first) - 1) ||
         !has_body("X16P01.TMP", first, sizeof(first) - 1))
+        goto fail;
+    if (doc_recovery_pending || doc_save_recovery(recovery) ||
+        doc_save("X16A00.WPD", false) != DOC_SAVE_OK)
+        goto fail;
+    doc_clear();
+    if (!doc_insert(0, first, sizeof(first) - 1) || !doc_recovery_pending ||
+        !doc_save_recovery(recovery) || strcmp(recovery, "X16A01.WPD") ||
+        !doc_changed || doc_recovery_pending ||
+        !doc_replace(0, doc_size(), second, sizeof(second) - 1) ||
+        !doc_save_recovery(recovery) || !doc_changed || doc_recovery_pending ||
+        !has_body(recovery, second, sizeof(second) - 1) ||
+        !has_body("X16A00.WPD", first, sizeof(first) - 1) ||
+        !has_body("CHECK.WPD", second, sizeof(second) - 1))
         goto fail;
     line("SAVE REPLACE PASS");
     return 0;

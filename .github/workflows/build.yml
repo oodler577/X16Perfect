@@ -26,12 +26,56 @@ jobs:
         with:
           ref: ${{ env.RELEASE_TAG && format('refs/tags/{0}', env.RELEASE_TAG) || github.ref }}
           persist-credentials: false
-      - name: Install cc65
+      - name: Install build and emulator test dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install --no-install-recommends -y cc65
+          sudo apt-get install --no-install-recommends -y cc65 libasound2t64 libsdl2-2.0-0 xauth xdotool xvfb
       - name: Build application and storage diagnostics
         run: make X16PERF.PRG STORAGE.PRG SAVETEST.PRG RETRIEVE.PRG
+      - name: Install X16Emu R49 for tests
+        run: |
+          archive="$RUNNER_TEMP/x16emu-r49.zip"
+          curl -fsSL --retry 3 -o "$archive" https://github.com/X16Community/x16-emulator/releases/download/r49/x16emu_linux-x86_64-r49.zip
+          echo "efb2d4ad36ae4244370004891aa67bdf85d2ec01b42b7f12f97b48b62aff009d  $archive" | sha256sum --check
+          unzip -q "$archive" -d "$RUNNER_TEMP/x16emu"
+          emulator=$(find "$RUNNER_TEMP/x16emu" -type f -name x16emu -print -quit)
+          test -n "$emulator"
+          chmod +x "$emulator"
+          echo "X16EMU=$emulator" >> "$GITHUB_ENV"
+      - name: Replay editor and autosave regressions
+        run: |
+          set -euo pipefail
+          pids=()
+          display=110
+          for profile in '2 512' '8 512' '8 2048'; do
+            read -r mhz ram <<< "$profile"
+            xvfb-run -a -n "$display" python3 tests/editor-regression.py "$X16EMU" X16PERF.PRG "$mhz" "$ram" &
+            pids+=("$!")
+            display=$((display + 1))
+          done
+          result=0
+          for pid in "\${pids[@]}"; do
+            wait "$pid" || result=1
+          done
+          exit "$result"
+      - name: Verify replacement and recovery on emulated SD
+        run: |
+          set -euo pipefail
+          work=$(mktemp -d)
+          unzip -p "$(dirname "$X16EMU")/sdcard.img.zip" sdcard.img > "$work/recovery.img"
+          SDL_AUDIODRIVER=dummy timeout 60s xvfb-run -a "$X16EMU" -warp -sound none \
+            -rom "$(dirname "$X16EMU")/rom.bin" -sdcard "$work/recovery.img" \
+            -prg "$PWD/SAVETEST.PRG" -run -echo iso > "$work/results.log" 2>&1 &
+          runner=$!
+          trap 'kill "$runner" 2>/dev/null || true' EXIT
+          for ((i=0; i<60; ++i)); do
+            if grep -aqF 'SAVE REPLACE PASS' "$work/results.log"; then exit 0; fi
+            if grep -aqF 'SAVE REPLACE FAILED' "$work/results.log"; then break; fi
+            kill -0 "$runner" 2>/dev/null || break
+            sleep 1
+          done
+          cat "$work/results.log"
+          exit 1
       - name: Create Windows ZIP
         run: python3 scripts/package.py dist/X16Perfect-Windows.zip
       - uses: actions/upload-artifact@v4

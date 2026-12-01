@@ -35,6 +35,21 @@ Early GUI responsiveness measurements used 40 synthetic single keypresses on a b
 
 Times are KERNAL ticks divided by 60. Save timing excludes the preceding gap relocation and insert operations. The three profiles used the same storage diagnostic binary.
 
+### Screen boundary and recovery
+
+The 0.2.0 reproduction entered 26 numbered lines, typed a word on the new
+line, pressed Home, and inserted a letter. The resulting WPD kept all
+original text and saved the edit on line 26 instead of line 27.
+
+The emulator regression drives the keyboard on all three profiles. It
+checks a hard-return scroll, a word-wrap scroll, Home, Up above the first
+visible row, and the exact saved document body. It verifies recovery for an
+untitled document and an edited named document, preserves an existing
+recovery filename and the manually saved file, and retrieves the recovery
+copy in a new emulator session. The emulated SD diagnostic also covers
+recovery filename collisions, updating the recovery copy, and preservation
+of the normal file. Physical hardware is outside this test matrix.
+
 ### F10 replacement
 
 WordPerfect 5.1 Plus offers the current filename, then asks whether to replace an existing file with No as the default. The X16Perfect F10 replay on R49 HostFS covered a new filename, the prefilled filename, Enter, N, Esc and Y at the replacement prompt. File comparisons checked that declining or canceling kept the original bytes and that Y wrote the edited document.
