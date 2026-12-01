@@ -60,3 +60,9 @@ GitHub Actions builds the native PRG and storage diagnostics and replays the cur
 To produce the same Windows package locally, build with `make` and run `python3 scripts/package.py dist/X16Perfect-Windows.zip`.
 
 Pushing a `v*` tag also publishes the same PRG and Windows ZIP on [GitHub Releases](https://github.com/oodler577/X16Perfect/releases). Tags with a suffix such as `-preview.1` publish as prereleases.
+
+## Experimental Prog8 storage build
+
+The Prog8 branch includes a native storage diagnostic and uses a separate
+Make target and PRG. See [the prototype notes](prog8/README.md) for its
+build command, test fixtures, and planned transition to an editor.

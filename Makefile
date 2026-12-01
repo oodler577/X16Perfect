@@ -26,3 +26,14 @@ SAVETEST.PRG: tests/save-replace.c document.o machine.o document.h
 
 RETRIEVE.PRG: tests/retrieve.c document.o machine.o document.h
 	$(CL65) -t cx16 --cpu 65c02 $(CCFLAGS) -o $@ $< document.o machine.o
+
+# Experimental Prog8 target. The default build remains the released C editor.
+JAVA ?= java
+PROG8_JAR ?= prog8c-12.0.1-all.jar
+
+.PHONY: prog8-storage
+prog8-storage: build/prog8/X16P8TEST.prg
+
+build/prog8/X16P8TEST.prg: prog8/X16P8TEST.p8 prog8/buffer.p8 prog8/bankram.p8
+	mkdir -p build/prog8
+	$(JAVA) -jar "$(PROG8_JAR)" -target cx16 -noopt -srcdirs prog8 -out build/prog8 $<

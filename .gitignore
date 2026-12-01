@@ -3,3 +3,5 @@
 *.PRG
 /dist/
 __pycache__/
+
+/build/prog8/
