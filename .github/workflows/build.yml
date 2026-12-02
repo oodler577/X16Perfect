@@ -29,9 +29,15 @@ jobs:
       - name: Install build and emulator test dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install --no-install-recommends -y cc65 libasound2t64 libsdl2-2.0-0 xauth xdotool xvfb
+          sudo apt-get install --no-install-recommends -y cc65 64tass libasound2t64 libsdl2-2.0-0 xauth xdotool xvfb
       - name: Build application and storage diagnostics
         run: make X16PERF.PRG STORAGE.PRG SAVETEST.PRG RETRIEVE.PRG
+      - name: Build the Prog8 diagnostic
+        run: |
+          jar="$RUNNER_TEMP/prog8c-12.0.1-all.jar"
+          curl -fsSL --retry 3 -o "$jar" https://github.com/irmen/prog8/releases/download/v12.0.1/prog8c-12.0.1-all.jar
+          echo "83bfbade1ee8cdc0cf846740339a6e3c4656aa1f5b63f55b054e5c0f18c810a0  $jar" | sha256sum --check
+          make prog8-storage JAVA="$JAVA_HOME_21_X64/bin/java" PROG8_JAR="$jar"
       - name: Install X16Emu R49 for tests
         run: |
           archive="$RUNNER_TEMP/x16emu-r49.zip"
@@ -76,6 +82,11 @@ jobs:
           done
           cat "$work/results.log"
           exit 1
+      - name: Replay the Prog8 storage diagnostic
+        run: |
+          xvfb-run -a python3 tests/prog8-storage.py replay "$(mktemp -d)" \
+            --emulator "$X16EMU" --rom "$(dirname "$X16EMU")/rom.bin" \
+            --mhz 8 --ram 512 --kib 128
       - name: Create Windows ZIP
         run: python3 scripts/package.py dist/X16Perfect-Windows.zip
       - uses: actions/upload-artifact@v4
@@ -84,6 +95,7 @@ jobs:
           path: |
             X16PERF.PRG
             dist/X16Perfect-Windows.zip
+            build/prog8/X16P8TEST.prg
           if-no-files-found: error
           compression-level: 0
 
@@ -107,7 +119,7 @@ jobs:
         with:
           name: X16Perfect
           path: release-assets
-      - name: Publish release
+      - name: Prepare release
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
@@ -137,6 +149,17 @@ jobs:
               flags=(--notes-from-tag)
             fi
             gh release create "$RELEASE_TAG" --verify-tag --draft "${flags[@]}" --title "$title"
+          fi
+          # An annotated tag can opt in to review before publication.
+          if git tag -l --format='%(trailers:key=Draft-Release,valueonly)' "$RELEASE_TAG" | grep -Fxq true; then
+            diagnostic=release-assets/build/prog8/X16P8TEST.prg
+            test -s "$diagnostic"
+            gh release upload "$RELEASE_TAG" "$prg" "$windows" "$diagnostic" --clobber
+            gh release view "$RELEASE_TAG" --json isDraft,assets,url > release-status.json
+            jq -e '.isDraft and ([.assets[].name] | contains(["X16PERF.PRG", "X16Perfect-Windows.zip", "X16P8TEST.prg"]))' release-status.json
+            jq -r '"[Open draft release](\(.url))"' release-status.json >> "$GITHUB_STEP_SUMMARY"
+            cat release-status.json
+            exit 0
           fi
           gh release upload "$RELEASE_TAG" "$prg" "$windows" --clobber
           if [[ "$RELEASE_TAG" == *-beta.* ]]; then

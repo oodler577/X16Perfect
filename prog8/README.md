@@ -48,8 +48,8 @@ and validate formatting tokens before changing the active document.
 The diagnostic exercises new-file writes in isolated HostFS tests, with a
 complete host-side byte check. Transactional loading, verified close/commit,
 overwrite recovery, editor commands, and interactive PETSCII/ISO support
-belong to subsequent milestones. The release packages for both editors omit
-this diagnostic.
+belong to subsequent milestones. The Windows ZIP contains the C editor. CI packages the diagnostic as a
+separate PRG and can attach it to a draft release for testing.
 
 ## Measured results
 
